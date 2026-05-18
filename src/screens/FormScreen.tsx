@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -15,6 +15,12 @@ import { Controller, useForm } from "react-hook-form";
 import { ScreenProps } from "../navigation/typeNavigation";
 import { formStyles } from "../theme/appStyles";
 import { SpeciesFormValues } from "../types/species";
+import { useImagePicker } from "../hooks/useImagePicker";
+import {
+  addSpecies,
+  updateSpecies,
+  getSpeciesById,
+} from "../services/speciesServices";
 
 type Props = ScreenProps<"Form">;
 
@@ -23,10 +29,83 @@ export const FormScreen = ({ route, navigation }: Props) => {
   const isEditMode = id !== undefined;
   const [saving, setSaving] = useState(false);
 
+  const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isEditMode) {
+      getSpeciesById(id!).then((species) => {
+        if (species) {
+          reset({
+            commonName: species.commonName,
+            scientificName: species.scientificName,
+            habitat: species.habitat,
+            imageUrl: species.imageUrl,
+          });
+          setExistingImageUrl(species.imageUrl);
+        }
+      });
+    }
+  }, []);
+
+  const { localUri, uploading, pickFromGallery, pickFromCamera, uploadImage } =
+    useImagePicker();
+
+  //Función para crear y actualizar
+  const onSubmit = async (values: SpeciesFormValues) => {
+    setSaving(true);
+    try {
+      if (isEditMode) {
+        // Si es edición: actualizar los datos
+        await updateSpecies(id!, values);
+
+        // Si se escogió nueva imagen, subirla y actualizar la URL
+        if (localUri) {
+          const url = await uploadImage(id!);
+          if (url) await updateSpecies(id!, { imageUrl: url });
+        }
+
+        Alert.alert("Actualizado", "Especie actualizada correctamente.");
+      } else {
+        // Si es creación: crear, subir imagen y guardar URL
+        const newId = await addSpecies({ ...values, imageUrl: "" });
+
+        let imageUrl = "";
+        if (localUri) {
+          const url = await uploadImage(newId);
+          if (url) imageUrl = url;
+        }
+
+        if (imageUrl) {
+          await updateSpecies(newId, { imageUrl });
+        }
+
+        Alert.alert("Creado", "Especie registrada correctamente.");
+      }
+
+      navigation.goBack();
+    } catch (error) {
+      Alert.alert("Error", "No se pudo guardar. Intente de nuevo.");
+      console.log(error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const showImageOptions = () => {
+    Alert.alert("Seleccionar imagen", "Desde dónde quiere agregar la foto?", [
+      { text: "Cámara", onPress: pickFromCamera },
+      { text: "Galería", onPress: pickFromGallery },
+      { text: "Cancelar", style: "cancel" },
+    ]);
+  };
+
+  const previewUri = localUri ?? existingImageUrl;
+
   const {
     control,
     handleSubmit,
     formState: { errors },
+    reset,
   } = useForm<SpeciesFormValues>({
     defaultValues: {
       commonName: "",
@@ -46,20 +125,31 @@ export const FormScreen = ({ route, navigation }: Props) => {
         contentContainerStyle={formStyles.content}
       >
         {/* Imagen */}
-        <TouchableOpacity style={formStyles.imagePicker} onPress={() => {}}>
-          <View style={formStyles.imagePlaceholder}>
-            <Text style={formStyles.imagePlaceholderIcon}>📸</Text>
-            <Text style={formStyles.imagePlaceholderText}>
-              Toca para agregar foto
-            </Text>
-          </View>
+        <TouchableOpacity
+          style={formStyles.imagePicker}
+          onPress={showImageOptions}
+        >
+          {previewUri ? (
+            <Image
+              source={{ uri: previewUri }}
+              style={formStyles.imagePreview}
+            />
+          ) : (
+            <View style={formStyles.imagePlaceholder}>
+              <Text style={formStyles.imagePlaceholderIcon}>📸</Text>
+              <Text style={formStyles.imagePlaceholderText}>
+                Toca para agregar foto
+              </Text>
+            </View>
+          )}
         </TouchableOpacity>
 
-        <View style={formStyles.uploadingRow}>
-          <ActivityIndicator size="small" color="#1a5c38" />
-          <Text style={formStyles.uploadingText}>Subiendo imagen...</Text>
-        </View>
-
+        {uploading && (
+          <View style={formStyles.uploadingRow}>
+            <ActivityIndicator size="small" color="#1a5c38" />
+            <Text style={formStyles.uploadingText}>Subiendo imagen...</Text>
+          </View>
+        )}
         <View style={formStyles.form}>
           <View style={formStyles.fieldGroup}>
             <Text style={formStyles.fieldLabel}>Nombre común *</Text>
@@ -145,9 +235,12 @@ export const FormScreen = ({ route, navigation }: Props) => {
         </View>
 
         <TouchableOpacity
-          style={[formStyles.saveBtn, saving && formStyles.saveBtnDisabled]}
-          onPress={() => {}}
-          disabled={saving}
+          style={[
+            formStyles.saveBtn,
+            (saving || uploading) && formStyles.saveBtnDisabled,
+          ]}
+          onPress={handleSubmit(onSubmit)}
+          disabled={saving || uploading}
         >
           {saving ? (
             <ActivityIndicator color="#fff" />
